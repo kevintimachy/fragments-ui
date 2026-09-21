@@ -1,7 +1,20 @@
+import { useEffect } from 'react'
 import { useAuth } from 'react-oidc-context'
+import { getUserFragments } from './api'
 
 function App() {
   const auth = useAuth()
+
+  useEffect(() => {
+    async function fetchFragments() {
+      if (auth.isAuthenticated && auth.user) {
+        const userFragments = await getUserFragments(auth.user)
+        console.log('userFragments', userFragments)
+        // TODO: later in the course, we will show all the user's fragments in the UI...
+      }
+    }
+    fetchFragments()
+  }, [auth.isAuthenticated, auth.user])
 
   const signOutRedirect = () => {
     const clientId = import.meta.env.VITE_AWS_COGNITO_CLIENT_ID
