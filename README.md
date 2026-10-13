@@ -1,16 +1,49 @@
-# React + Vite
+# Fragments UI
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A React and Vite web app for manually exercising the authenticated Fragments API. It signs users in through Amazon Cognito Hosted UI, lists their fragments, and creates UTF-8 plain-text fragments.
 
-Currently, two official plugins are available:
+## Prerequisites
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- Node.js 20.19+ and npm
+- An Amazon Cognito User Pool, app client, and Hosted UI domain
+- A running Fragments API (local or deployed), configured to accept the same Cognito user pool and app client
 
-## React Compiler
+## Configure
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Install dependencies and copy `.env.example` to `.env`. `.env` is intentionally ignored by Git.
 
-## Expanding the ESLint configuration
+```sh
+npm install
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+```sh
+cp .env.example .env
+```
+
+In Cognito, add the exact redirect URL as an allowed callback URL and sign-out URL. The app requests the `openid` and `email` scopes and sends the returned ID token as a Bearer token to the API.
+
+## Run and verify
+
+```sh
+npm run dev
+```
+
+Open the printed localhost URL, sign in, create a text fragment, then confirm it appears under **Your fragments**. To target an EC2-hosted API, replace only `VITE_API_URL`, restart Vite, and ensure that API's CORS policy permits the localhost origin.
+
+```sh
+npm run lint
+npm run build
+# or both
+npm run check
+```
+
+## Scripts
+
+| Script            | Purpose                                          |
+| ----------------- | ------------------------------------------------ |
+| `npm run dev`     | Starts the Vite development server on port 1234. |
+| `npm run build`   | Builds the deployable static site into `dist/`.  |
+| `npm run preview` | Serves the production build locally.             |
+| `npm run lint`    | Checks JavaScript and JSX with ESLint.           |
+| `npm run format`  | Formats the project with Prettier.               |
+| `npm run check`   | Runs linting followed by a production build.     |

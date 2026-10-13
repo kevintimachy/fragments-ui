@@ -1,29 +1,43 @@
-// src/api.js
+const apiUrl = (
+  import.meta.env.VITE_API_URL || 'http://localhost:8080'
+).replace(/\/$/, '')
 
-// fragments microservice API to use, defaults to localhost:8080 if not set in env
-const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:8080';
+function endpoint(path) {
+  return `${apiUrl}${path}`
+}
 
-/**
- * Given an authenticated user, request all fragments for this user from the
- * fragments microservice (currently only running locally). We expect a user
- * to have an `id_token` attached, so we can send that along with the request.
- */
+async function request(user, path, options = {}) {
+  const response = await fetch(endpoint(path), {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${user.id_token}`,
+      ...options.headers,
+    },
+  })
+
+  const data = await response.json().catch(() => ({}))
+
+  if (!response.ok) {
+    throw new Error(
+      data.error?.message || `${response.status} ${response.statusText}`,
+    )
+  }
+
+  return data
+}
+
+/** Get the authenticated user's fragment metadata. */
 export async function getUserFragments(user) {
-    console.log('Requesting user fragments data...');
-    try {
-        const fragmentsUrl = new URL('/v1/fragments', apiUrl);
-        const res = await fetch(fragmentsUrl, {
-            headers: {
-                Authorization: `Bearer ${user.id_token}`,
-            },
-        });
-        if (!res.ok) {
-            throw new Error(`${res.status} ${res.statusText}`);
-        }
-        const data = await res.json();
-        console.log('Successfully got user fragments data', { data });
-        return data;
-    } catch (err) {
-        console.error('Unable to call GET /v1/fragment', { err });
-    }
+  const data = await request(user, '/v1/fragments')
+  return data.fragments ?? []
+}
+
+/** Create a UTF-8 plain-text fragment for the authenticated user. */
+export async function createTextFragment(user, content) {
+  const data = await request(user, '/v1/fragments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: content,
+  })
+  return data.fragment
 }
