@@ -28,7 +28,7 @@ async function request(user, path, options = {}) {
 
 /** Get the authenticated user's fragment metadata. */
 export async function getUserFragments(user) {
-  const data = await request(user, '/v1/fragments')
+  const data = await request(user, '/v1/fragments?expand=1')
   return data.fragments ?? []
 }
 
