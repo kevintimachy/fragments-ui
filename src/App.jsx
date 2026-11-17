@@ -1,16 +1,35 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from 'react-oidc-context'
-import { createTextFragment, getUserFragments } from './api'
+import { createFragment, getFragmentData, getUserFragments } from './api'
 import './App.css'
+
+// Fragment types the API supports for now (any text/* type, plus JSON)
+const FRAGMENT_TYPES = [
+  'text/plain',
+  'text/markdown',
+  'text/html',
+  'text/csv',
+  'application/json',
+]
+
+// Extra formats a fragment type can be converted into, beyond its own type
+const CONVERSIONS = {
+  'text/markdown': ['text/html'],
+}
+
+// "text/markdown; charset=utf-8" -> "text/markdown"
+const mimeType = (type) => type.split(';')[0].trim()
 
 function App() {
   const auth = useAuth()
   const [fragments, setFragments] = useState(null)
   const [text, setText] = useState('')
+  const [type, setType] = useState(FRAGMENT_TYPES[0])
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [created, setCreated] = useState(null)
+  const [viewed, setViewed] = useState(null)
 
   const loadFragments = useCallback(async () => {
     if (!auth.user) return
@@ -48,18 +67,40 @@ function App() {
     event.preventDefault()
     if (!text.trim() || !auth.user) return
 
-    setIsSaving(true)
     setError('')
-    setMessage('')
+    setCreated(null)
+
+    // Catch invalid JSON here, rather than storing it as a JSON fragment
+    if (type === 'application/json') {
+      try {
+        JSON.parse(text)
+      } catch (err) {
+        setError(`Invalid JSON: ${err.message}`)
+        return
+      }
+    }
+
+    setIsSaving(true)
     try {
-      const fragment = await createTextFragment(auth.user, text)
-      setFragments((current) => [fragment, ...(current ?? [])])
+      const result = await createFragment(auth.user, text, type)
+      setFragments((current) => [result.fragment, ...(current ?? [])])
+      setCreated(result)
       setText('')
-      setMessage('Text fragment created.')
     } catch (err) {
       setError(`Could not create fragment: ${err.message}`)
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  async function viewFragment(fragment, accept) {
+    setError('')
+    try {
+      const result = await getFragmentData(auth.user, fragment.id, accept)
+      setViewed({ id: fragment.id, accept, ...result })
+    } catch (err) {
+      setViewed(null)
+      setError(`Could not get fragment as ${accept}: ${err.message}`)
     }
   }
 
@@ -109,14 +150,31 @@ function App() {
       </header>
 
       <section aria-labelledby="create-heading">
-        <h2 id="create-heading">Create a text fragment</h2>
+        <h2 id="create-heading">Create a fragment</h2>
         <form onSubmit={handleSubmit}>
-          <label htmlFor="fragment-text">Text</label>
+          <label htmlFor="fragment-type">Type</label>
+          <select
+            id="fragment-type"
+            value={type}
+            onChange={(event) => setType(event.target.value)}
+          >
+            {FRAGMENT_TYPES.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+
+          <label htmlFor="fragment-text">Content</label>
           <textarea
             id="fragment-text"
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder="Write something to store in Fragments…"
+            placeholder={
+              type === 'application/json'
+                ? '{ "hello": "world" }'
+                : 'Write something to store in Fragments…'
+            }
             rows="6"
             required
           />
@@ -124,6 +182,18 @@ function App() {
             {isSaving ? 'Creating…' : 'Create fragment'}
           </button>
         </form>
+
+        {created && (
+          <div className="notice success" role="status">
+            <p>
+              Created a <code>{created.fragment.type}</code> fragment (201
+              Created).
+            </p>
+            <p>
+              Location: <code>{created.location}</code>
+            </p>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="fragments-heading">
@@ -152,30 +222,83 @@ function App() {
             {error}
           </p>
         )}
-        {message && (
-          <p className="notice success" role="status">
-            {message}
-          </p>
-        )}
         {fragments === null || isLoading ? (
           <p>Loading fragments…</p>
         ) : fragments.length ? (
           <ul className="fragment-list">
-            {fragments.map((fragment) => (
-              <li key={fragment.id}>
-                <code>{fragment.id}</code>
-                <span>{fragment.type}</span>
-                <span>{fragment.size} bytes</span>
-                <time dateTime={fragment.created}>
-                  {new Date(fragment.created).toLocaleString()}
-                </time>
-              </li>
-            ))}
+            {fragments.map((fragment) => {
+              const ownType = mimeType(fragment.type)
+              const formats = [ownType, ...(CONVERSIONS[ownType] ?? [])]
+
+              return (
+                <li key={fragment.id}>
+                  <dl>
+                    <dt>id</dt>
+                    <dd>
+                      <code>{fragment.id}</code>
+                    </dd>
+                    <dt>type</dt>
+                    <dd>{fragment.type}</dd>
+                    <dt>size</dt>
+                    <dd>{fragment.size} bytes</dd>
+                    <dt>created</dt>
+                    <dd>
+                      <time dateTime={fragment.created}>
+                        {new Date(fragment.created).toLocaleString()}
+                      </time>
+                    </dd>
+                    <dt>updated</dt>
+                    <dd>
+                      <time dateTime={fragment.updated}>
+                        {new Date(fragment.updated).toLocaleString()}
+                      </time>
+                    </dd>
+                    <dt>ownerId</dt>
+                    <dd>
+                      <code>{fragment.ownerId}</code>
+                    </dd>
+                  </dl>
+                  <div className="actions">
+                    {formats.map((format) => (
+                      <button
+                        key={format}
+                        className="secondary"
+                        type="button"
+                        onClick={() => viewFragment(fragment, format)}
+                      >
+                        View as {format}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         ) : (
           <p>No fragments yet. Create one above.</p>
         )}
       </section>
+
+      {viewed && (
+        <section aria-labelledby="viewer-heading">
+          <h2 id="viewer-heading">Fragment data</h2>
+          <dl className="response-meta">
+            <dt>GET</dt>
+            <dd>
+              <code>/v1/fragments/{viewed.id}</code>
+            </dd>
+            <dt>Accept</dt>
+            <dd>
+              <code>{viewed.accept}</code>
+            </dd>
+            <dt>Content-Type</dt>
+            <dd>
+              <code>{viewed.contentType}</code>
+            </dd>
+          </dl>
+          <pre>{viewed.body}</pre>
+        </section>
+      )}
     </main>
   )
 }

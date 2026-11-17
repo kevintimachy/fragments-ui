@@ -64,6 +64,12 @@ textarea {
   resize: vertical;
 }
 
+select {
+  width: fit-content;
+  padding: 0.5rem;
+  font: inherit;
+}
+
 button {
   width: fit-content;
   padding: 0.65rem 1rem;
@@ -93,6 +99,11 @@ button:disabled {
   border-radius: 0.4rem;
 }
 
+.notice p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
 .error {
   color: #8a1c1c;
   background: #fee2e2;
@@ -112,18 +123,43 @@ button:disabled {
 
 .fragment-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
   gap: 0.75rem;
-  align-items: center;
   padding: 0.75rem;
   border-radius: 0.4rem;
   background: #f1f5f9;
 }
 
-.fragment-list code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.fragment-list dl,
+.response-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+dt {
+  color: #52606d;
+  font-weight: 700;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+pre {
+  margin: 1rem 0 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.4rem;
+  background: #f1f5f9;
+  white-space: pre-wrap;
 }
 
 @media (max-width: 640px) {
@@ -138,8 +174,8 @@ button:disabled {
     flex-direction: column;
   }
 
-  .fragment-list li {
+  .fragment-list dl,
+  .response-meta {
     grid-template-columns: 1fr;
-    gap: 0.25rem;
   }
 }

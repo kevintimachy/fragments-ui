@@ -1,0 +1,18 @@
+# Installed and built inside the image instead
+node_modules/
+dist/
+
+# Config comes in as build args, never from local env files
+.env
+.env.*
+
+# Not needed to build the site
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+*.log
+Dockerfile
+.dockerignore
+README.md

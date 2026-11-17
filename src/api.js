@@ -6,24 +6,29 @@ function endpoint(path) {
   return `${apiUrl}${path}`
 }
 
-async function request(user, path, options = {}) {
-  const response = await fetch(endpoint(path), {
+/** fetch() an API path with the user's Cognito token attached. */
+function authorizedFetch(user, path, options = {}) {
+  return fetch(endpoint(path), {
     ...options,
     headers: {
       Authorization: `Bearer ${user.id_token}`,
       ...options.headers,
     },
   })
+}
 
+/** Turn a failed response into an Error using the API's error message, if any. */
+async function toError(response) {
   const data = await response.json().catch(() => ({}))
+  return new Error(
+    data.error?.message || `${response.status} ${response.statusText}`,
+  )
+}
 
-  if (!response.ok) {
-    throw new Error(
-      data.error?.message || `${response.status} ${response.statusText}`,
-    )
-  }
-
-  return data
+async function request(user, path, options = {}) {
+  const response = await authorizedFetch(user, path, options)
+  if (!response.ok) throw await toError(response)
+  return response.json()
 }
 
 /** Get the authenticated user's fragment metadata. */
@@ -32,12 +37,34 @@ export async function getUserFragments(user) {
   return data.fragments ?? []
 }
 
-/** Create a UTF-8 plain-text fragment for the authenticated user. */
-export async function createTextFragment(user, content) {
-  const data = await request(user, '/v1/fragments', {
+/**
+ * Create a fragment of the given Content-Type for the authenticated user.
+ * Returns the new fragment's metadata and the Location header the API sent back.
+ */
+export async function createFragment(user, content, type) {
+  const response = await authorizedFetch(user, '/v1/fragments', {
     method: 'POST',
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { 'Content-Type': type },
     body: content,
   })
-  return data.fragment
+  if (!response.ok) throw await toError(response)
+
+  const data = await response.json()
+  return { fragment: data.fragment, location: response.headers.get('Location') }
+}
+
+/**
+ * Get a fragment's data, asking the API for the given format via the Accept header.
+ * Returns the Content-Type the API responded with and the body as text.
+ */
+export async function getFragmentData(user, id, accept = '*/*') {
+  const response = await authorizedFetch(user, `/v1/fragments/${id}`, {
+    headers: { Accept: accept },
+  })
+  if (!response.ok) throw await toError(response)
+
+  return {
+    contentType: response.headers.get('Content-Type'),
+    body: await response.text(),
+  }
 }
