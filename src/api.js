@@ -54,8 +54,30 @@ export async function createFragment(user, content, type) {
 }
 
 /**
+ * Replace an existing fragment's data. The type must match the fragment's
+ * original type (the API returns 400 otherwise). Returns the updated metadata.
+ */
+export async function updateFragment(user, id, content, type) {
+  const data = await request(user, `/v1/fragments/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': type },
+    body: content,
+  })
+  return data.fragment
+}
+
+/** Delete a fragment. The API responds with 204 No Content. */
+export async function deleteFragment(user, id) {
+  const response = await authorizedFetch(user, `/v1/fragments/${id}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) throw await toError(response)
+}
+
+/**
  * Get a fragment's data, asking the API for the given format via the Accept header.
- * Returns the Content-Type the API responded with and the body as text.
+ * Returns the Content-Type the API responded with, and either the body as text,
+ * or (for images) a Blob, since reading binary data as text would corrupt it.
  */
 export async function getFragmentData(user, id, accept = '*/*') {
   const response = await authorizedFetch(user, `/v1/fragments/${id}`, {
@@ -63,8 +85,9 @@ export async function getFragmentData(user, id, accept = '*/*') {
   })
   if (!response.ok) throw await toError(response)
 
-  return {
-    contentType: response.headers.get('Content-Type'),
-    body: await response.text(),
+  const contentType = response.headers.get('Content-Type') ?? ''
+  if (contentType.startsWith('image/')) {
+    return { contentType, blob: await response.blob() }
   }
+  return { contentType, body: await response.text() }
 }

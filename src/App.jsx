@@ -1,35 +1,35 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from 'react-oidc-context'
-import { createFragment, getFragmentData, getUserFragments } from './api'
+import {
+  createFragment,
+  deleteFragment,
+  getFragmentData,
+  getUserFragments,
+  updateFragment,
+} from './api'
+import {
+  FORMATS,
+  FRAGMENT_TYPES,
+  isImageType,
+  mimeType,
+  validateText,
+} from './formats'
+import FragmentContentInput from './FragmentContentInput'
 import './App.css'
-
-// Fragment types the API supports for now (any text/* type, plus JSON)
-const FRAGMENT_TYPES = [
-  'text/plain',
-  'text/markdown',
-  'text/html',
-  'text/csv',
-  'application/json',
-]
-
-// Extra formats a fragment type can be converted into, beyond its own type
-const CONVERSIONS = {
-  'text/markdown': ['text/html'],
-}
-
-// "text/markdown; charset=utf-8" -> "text/markdown"
-const mimeType = (type) => type.split(';')[0].trim()
 
 function App() {
   const auth = useAuth()
   const [fragments, setFragments] = useState(null)
   const [text, setText] = useState('')
+  const [file, setFile] = useState(null)
   const [type, setType] = useState(FRAGMENT_TYPES[0])
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState('')
-  const [created, setCreated] = useState(null)
+  const [notice, setNotice] = useState(null)
   const [viewed, setViewed] = useState(null)
+  // The fragment being edited: { id, type, text, file }
+  const [editing, setEditing] = useState(null)
 
   const loadFragments = useCallback(async () => {
     if (!auth.user) return
@@ -63,29 +63,43 @@ function App() {
     }
   }, [auth.isAuthenticated, auth.user])
 
-  async function handleSubmit(event) {
+  // Free the memory used by a viewed image when it's replaced or closed
+  useEffect(() => {
+    if (!viewed?.imageUrl) return
+    return () => URL.revokeObjectURL(viewed.imageUrl)
+  }, [viewed])
+
+  function changeType(newType) {
+    setType(newType)
+    setFile(null)
+  }
+
+  async function handleCreate(event) {
     event.preventDefault()
-    if (!text.trim() || !auth.user) return
+    if (!auth.user) return
+
+    const content = isImageType(type) ? file : text
+    if (!content || (!isImageType(type) && !text.trim())) return
 
     setError('')
-    setCreated(null)
-
-    // Catch invalid JSON here, rather than storing it as a JSON fragment
-    if (type === 'application/json') {
-      try {
-        JSON.parse(text)
-      } catch (err) {
-        setError(`Invalid JSON: ${err.message}`)
-        return
-      }
+    setNotice(null)
+    const invalid = isImageType(type) ? '' : validateText(text, type)
+    if (invalid) {
+      setError(invalid)
+      return
     }
 
     setIsSaving(true)
     try {
-      const result = await createFragment(auth.user, text, type)
+      const result = await createFragment(auth.user, content, type)
       setFragments((current) => [result.fragment, ...(current ?? [])])
-      setCreated(result)
+      setNotice({
+        message: `Created a ${result.fragment.type} fragment (201 Created).`,
+        location: result.location,
+      })
       setText('')
+      setFile(null)
+      event.target.reset()
     } catch (err) {
       setError(`Could not create fragment: ${err.message}`)
     } finally {
@@ -97,10 +111,95 @@ function App() {
     setError('')
     try {
       const result = await getFragmentData(auth.user, fragment.id, accept)
-      setViewed({ id: fragment.id, accept, ...result })
+      setViewed({
+        id: fragment.id,
+        accept,
+        contentType: result.contentType,
+        body: result.body,
+        imageUrl: result.blob ? URL.createObjectURL(result.blob) : null,
+        size: result.blob?.size,
+      })
     } catch (err) {
       setViewed(null)
       setError(`Could not get fragment as ${accept}: ${err.message}`)
+    }
+  }
+
+  async function startEdit(fragment) {
+    setError('')
+    setNotice(null)
+    const ownType = mimeType(fragment.type)
+    if (isImageType(ownType)) {
+      setEditing({ id: fragment.id, type: fragment.type, text: '', file: null })
+      return
+    }
+    // Load the current text so it can be edited in place
+    try {
+      const { body } = await getFragmentData(auth.user, fragment.id, ownType)
+      setEditing({
+        id: fragment.id,
+        type: fragment.type,
+        text: body,
+        file: null,
+      })
+    } catch (err) {
+      setError(`Could not load fragment for editing: ${err.message}`)
+    }
+  }
+
+  async function handleUpdate(event) {
+    event.preventDefault()
+    const image = isImageType(editing.type)
+    const content = image ? editing.file : editing.text
+    if (!content) return
+
+    const invalid = image ? '' : validateText(editing.text, editing.type)
+    if (invalid) {
+      setError(invalid)
+      return
+    }
+
+    setError('')
+    setIsSaving(true)
+    try {
+      const updated = await updateFragment(
+        auth.user,
+        editing.id,
+        content,
+        editing.type,
+      )
+      setFragments((current) =>
+        current.map((fragment) =>
+          fragment.id === updated.id ? updated : fragment,
+        ),
+      )
+      setNotice({ message: `Updated fragment ${updated.id} (200 OK).` })
+      if (viewed?.id === updated.id) setViewed(null)
+      setEditing(null)
+    } catch (err) {
+      setError(`Could not update fragment: ${err.message}`)
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  async function handleDelete(fragment) {
+    if (!window.confirm(`Delete fragment ${fragment.id}?`)) return
+
+    setError('')
+    setNotice(null)
+    try {
+      await deleteFragment(auth.user, fragment.id)
+      setFragments((current) =>
+        current.filter((other) => other.id !== fragment.id),
+      )
+      if (viewed?.id === fragment.id) setViewed(null)
+      if (editing?.id === fragment.id) setEditing(null)
+      setNotice({
+        message: `Deleted fragment ${fragment.id} (204 No Content).`,
+      })
+    } catch (err) {
+      setError(`Could not delete fragment: ${err.message}`)
     }
   }
 
@@ -151,12 +250,12 @@ function App() {
 
       <section aria-labelledby="create-heading">
         <h2 id="create-heading">Create a fragment</h2>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleCreate}>
           <label htmlFor="fragment-type">Type</label>
           <select
             id="fragment-type"
             value={type}
-            onChange={(event) => setType(event.target.value)}
+            onChange={(event) => changeType(event.target.value)}
           >
             {FRAGMENT_TYPES.map((value) => (
               <option key={value} value={value}>
@@ -165,35 +264,23 @@ function App() {
             ))}
           </select>
 
-          <label htmlFor="fragment-text">Content</label>
-          <textarea
-            id="fragment-text"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={
-              type === 'application/json'
-                ? '{ "hello": "world" }'
-                : 'Write something to store in Fragments…'
-            }
-            rows="6"
-            required
+          <label htmlFor="fragment-content">
+            {isImageType(type) ? 'Image file' : 'Content'}
+          </label>
+          <FragmentContentInput
+            id="fragment-content"
+            type={type}
+            text={text}
+            onText={setText}
+            onFile={setFile}
           />
-          <button type="submit" disabled={isSaving || !text.trim()}>
-            {isSaving ? 'Creating…' : 'Create fragment'}
+          <button
+            type="submit"
+            disabled={isSaving || (isImageType(type) ? !file : !text.trim())}
+          >
+            {isSaving ? 'Saving…' : 'Create fragment'}
           </button>
         </form>
-
-        {created && (
-          <div className="notice success" role="status">
-            <p>
-              Created a <code>{created.fragment.type}</code> fragment (201
-              Created).
-            </p>
-            <p>
-              Location: <code>{created.location}</code>
-            </p>
-          </div>
-        )}
       </section>
 
       <section aria-labelledby="fragments-heading">
@@ -217,6 +304,16 @@ function App() {
           </button>
         </div>
 
+        {notice && (
+          <div className="notice success" role="status">
+            <p>{notice.message}</p>
+            {notice.location && (
+              <p>
+                Location: <code>{notice.location}</code>
+              </p>
+            )}
+          </div>
+        )}
         {error && (
           <p className="notice error" role="alert">
             {error}
@@ -226,53 +323,98 @@ function App() {
           <p>Loading fragments…</p>
         ) : fragments.length ? (
           <ul className="fragment-list">
-            {fragments.map((fragment) => {
-              const ownType = mimeType(fragment.type)
-              const formats = [ownType, ...(CONVERSIONS[ownType] ?? [])]
+            {fragments.map((fragment) => (
+              <li key={fragment.id}>
+                <dl>
+                  <dt>id</dt>
+                  <dd>
+                    <code>{fragment.id}</code>
+                  </dd>
+                  <dt>type</dt>
+                  <dd>{fragment.type}</dd>
+                  <dt>size</dt>
+                  <dd>{fragment.size} bytes</dd>
+                  <dt>created</dt>
+                  <dd>
+                    <time dateTime={fragment.created}>
+                      {new Date(fragment.created).toLocaleString()}
+                    </time>
+                  </dd>
+                  <dt>updated</dt>
+                  <dd>
+                    <time dateTime={fragment.updated}>
+                      {new Date(fragment.updated).toLocaleString()}
+                    </time>
+                  </dd>
+                  <dt>ownerId</dt>
+                  <dd>
+                    <code>{fragment.ownerId}</code>
+                  </dd>
+                </dl>
+                <div className="actions">
+                  {(FORMATS[mimeType(fragment.type)] ?? []).map((format) => (
+                    <button
+                      key={format}
+                      className="secondary"
+                      type="button"
+                      onClick={() => viewFragment(fragment, format)}
+                    >
+                      View as {format}
+                    </button>
+                  ))}
+                </div>
+                <div className="actions">
+                  <button
+                    className="secondary"
+                    type="button"
+                    onClick={() => startEdit(fragment)}
+                    disabled={editing?.id === fragment.id}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    className="danger"
+                    type="button"
+                    onClick={() => handleDelete(fragment)}
+                  >
+                    Delete
+                  </button>
+                </div>
 
-              return (
-                <li key={fragment.id}>
-                  <dl>
-                    <dt>id</dt>
-                    <dd>
-                      <code>{fragment.id}</code>
-                    </dd>
-                    <dt>type</dt>
-                    <dd>{fragment.type}</dd>
-                    <dt>size</dt>
-                    <dd>{fragment.size} bytes</dd>
-                    <dt>created</dt>
-                    <dd>
-                      <time dateTime={fragment.created}>
-                        {new Date(fragment.created).toLocaleString()}
-                      </time>
-                    </dd>
-                    <dt>updated</dt>
-                    <dd>
-                      <time dateTime={fragment.updated}>
-                        {new Date(fragment.updated).toLocaleString()}
-                      </time>
-                    </dd>
-                    <dt>ownerId</dt>
-                    <dd>
-                      <code>{fragment.ownerId}</code>
-                    </dd>
-                  </dl>
-                  <div className="actions">
-                    {formats.map((format) => (
+                {editing?.id === fragment.id && (
+                  <form className="editor" onSubmit={handleUpdate}>
+                    <label htmlFor={`edit-${fragment.id}`}>
+                      {isImageType(editing.type)
+                        ? `Replace with a new ${mimeType(editing.type)} image`
+                        : `Edit ${mimeType(editing.type)} content`}
+                    </label>
+                    <FragmentContentInput
+                      id={`edit-${fragment.id}`}
+                      type={mimeType(editing.type)}
+                      text={editing.text}
+                      onText={(value) =>
+                        setEditing((current) => ({ ...current, text: value }))
+                      }
+                      onFile={(value) =>
+                        setEditing((current) => ({ ...current, file: value }))
+                      }
+                    />
+                    <div className="actions">
+                      <button type="submit" disabled={isSaving}>
+                        {isSaving ? 'Saving…' : 'Save changes'}
+                      </button>
                       <button
-                        key={format}
                         className="secondary"
                         type="button"
-                        onClick={() => viewFragment(fragment, format)}
+                        onClick={() => setEditing(null)}
                       >
-                        View as {format}
+                        Cancel
                       </button>
-                    ))}
-                  </div>
-                </li>
-              )
-            })}
+                    </div>
+                  </form>
+                )}
+              </li>
+            ))}
           </ul>
         ) : (
           <p>No fragments yet. Create one above.</p>
@@ -281,7 +423,16 @@ function App() {
 
       {viewed && (
         <section aria-labelledby="viewer-heading">
-          <h2 id="viewer-heading">Fragment data</h2>
+          <div className="section-heading">
+            <h2 id="viewer-heading">Fragment data</h2>
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => setViewed(null)}
+            >
+              Close
+            </button>
+          </div>
           <dl className="response-meta">
             <dt>GET</dt>
             <dd>
@@ -295,8 +446,26 @@ function App() {
             <dd>
               <code>{viewed.contentType}</code>
             </dd>
+            {viewed.imageUrl && (
+              <>
+                <dt>Size</dt>
+                <dd>{viewed.size} bytes</dd>
+              </>
+            )}
           </dl>
-          <pre>{viewed.body}</pre>
+          {viewed.imageUrl ? (
+            <div className="image-view">
+              <img src={viewed.imageUrl} alt={`Fragment as ${viewed.accept}`} />
+              <a
+                href={viewed.imageUrl}
+                download={`${viewed.id}.${viewed.accept.split('/')[1]}`}
+              >
+                Download {viewed.accept}
+              </a>
+            </div>
+          ) : (
+            <pre>{viewed.body}</pre>
+          )}
         </section>
       )}
     </main>

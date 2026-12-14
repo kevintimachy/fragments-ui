@@ -179,3 +179,27 @@ pre {
     grid-template-columns: 1fr;
   }
 }
+
+.danger {
+  border-color: #b91c1c;
+  background: #b91c1c;
+}
+
+.editor {
+  padding-top: 0.75rem;
+  border-top: 1px solid #d8dee9;
+}
+
+.image-view {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  margin-top: 1rem;
+}
+
+.image-view img {
+  max-width: 100%;
+  max-height: 400px;
+  border-radius: 0.4rem;
+  background: #f1f5f9;
+}
